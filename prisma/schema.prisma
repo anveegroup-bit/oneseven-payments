@@ -1,0 +1,270 @@
+// oneSEVEN platform schema.
+// Every tenant-owned row carries organizationId; queries must always filter by it
+// (see src/lib/auth.ts -> requireSession()).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Core ─────────────────────────────
+
+enum Role {
+  OWNER
+  ADMIN
+  MANAGER
+  AGENT
+  VIEWER
+}
+
+model Organization {
+  id            String         @id @default(cuid())
+  name          String
+  city          String?
+  gstin         String?
+  createdAt     DateTime       @default(now())
+  memberships   Membership[]
+  subscriptions Subscription[]
+  auditLogs     AuditLog[]
+  invites       Invite[]
+
+  // Payments
+  billingProfile  BillingProfile?
+  payments        Payment[]
+  paymentRequests PaymentRequest[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  name         String
+  email        String       @unique
+  phone        String?
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  memberships  Membership[]
+  sessions     Session[]
+
+  resets        PasswordReset[]
+  loginCodes    LoginCode[]
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  role           Role         @default(AGENT)
+  createdAt      DateTime     @default(now())
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+}
+
+model Session {
+  id             String   @id // sha256 of the cookie token
+  userId         String
+  organizationId String
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+enum Plan {
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  CANCELLED
+}
+
+model Subscription {
+  id             String             @id @default(cuid())
+  organizationId String
+  appKey         String // e.g. "capital", "my-school" (see src/lib/apps.ts)
+  plan           Plan               @default(STARTER)
+  status         SubscriptionStatus @default(TRIAL)
+  startedAt      DateTime           @default(now())
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, appKey])
+}
+
+model AuditLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String?
+  action         String // e.g. "lead.create", "lead.stage"
+  entity         String
+  entityId       String?
+  detail         Json?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+}
+
+
+
+
+
+
+
+
+
+
+
+
+// ─────────────────────── Email-based auth ───────────────────────
+
+model Invite {
+  id             String       @id @default(cuid())
+  organizationId String
+  email          String
+  name           String?
+  role           Role         @default(AGENT)
+  tokenHash      String       @unique
+  invitedById    String?
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, email])
+}
+
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model LoginCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// Every email the platform sends. Doubles as the dev outbox when no SMTP server is configured.
+model OutboundEmail {
+  id        String   @id @default(cuid())
+  to        String
+  subject   String
+  text      String
+  status    String // sent | logged | failed
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([to, createdAt])
+}
+
+// ─────────────────────────── Payments ───────────────────────────
+// Money is stored as Decimal(14,2) rupees; all maths is done in integer paise (src/lib/gst.ts).
+
+/// Who gets paid: name, UPI ID and bank account shown on payment pages.
+model BillingProfile {
+  organizationId String       @id
+  legalName      String
+  gstin          String?
+  stateCode      String // 2-digit GST state code, e.g. "27" Maharashtra
+  address        String?
+  city           String?
+  pincode        String?
+  email          String?
+  phone          String?
+  invoicePrefix  String       @default("INV")
+  quotePrefix    String       @default("QT")
+  upiId          String? // e.g. business@okhdfcbank, used for UPI QR codes
+  bankName       String?
+  bankAccount    String?
+  bankIfsc       String?
+  terms          String?
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+
+
+
+
+
+
+
+enum PaymentMethod {
+  UPI
+  BANK_TRANSFER
+  CASH
+  CHEQUE
+  CARD
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING // submitted by the customer, waiting for staff to confirm
+  CONFIRMED
+  REJECTED
+}
+
+model Payment {
+  id                  String          @id @default(cuid())
+  organizationId      String
+  requestId           String?
+  amount              Decimal         @db.Decimal(14, 2)
+  method              PaymentMethod   @default(UPI)
+  reference           String? // UTR / cheque number
+  paidOn              DateTime
+  status              PaymentStatus   @default(CONFIRMED)
+  submittedByCustomer Boolean         @default(false)
+  payerName           String?
+  note                String?
+  recordedById        String?
+  reviewedById        String?
+  createdAt           DateTime        @default(now())
+  organization        Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  request             PaymentRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, paidOn])
+}
+
+enum RequestStatus {
+  OPEN
+  PAID
+  CANCELLED
+}
+
+model PaymentRequest {
+  id             String        @id @default(cuid())
+  organizationId String
+  payerName      String
+  payerEmail     String?
+  amount         Decimal       @db.Decimal(14, 2)
+  purpose        String
+  token          String        @unique
+  status         RequestStatus @default(OPEN)
+  createdById    String?
+  createdAt      DateTime      @default(now())
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  payments       Payment[]
+
+  @@index([organizationId, status])
+}
