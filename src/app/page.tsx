@@ -2,5 +2,5 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 
 export default async function Index() {
-  redirect((await getSession()) ? "/payments" : "/login");
+  redirect((await getSession()) ? "/payments" : "/welcome");
 }

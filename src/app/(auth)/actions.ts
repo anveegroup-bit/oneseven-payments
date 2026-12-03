@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { createSession, destroySession, getSession, hashPassword, verifyPassword } from "@/lib/auth";
-import { sendMail } from "@/lib/mailer";
+import { sendMail, sendSms } from "@/lib/mailer";
+import { demoMode, normalizeMobile } from "@/lib/pay";
 import { appUrl } from "@/lib/app-url";
 import { rateLimit, resetRateLimit } from "@/lib/rate-limit";
 import { newCode, newToken, safeEqualHex, sha256 } from "@/lib/tokens";
@@ -78,7 +79,7 @@ export async function signup(_: FormState, fd: FormData): Promise<FormState> {
 
 export async function logout() {
   await destroySession();
-  redirect("/login");
+  redirect("/welcome");
 }
 
 // ───────────── Email sign-in code (OTP) ─────────────
@@ -115,6 +116,56 @@ export async function verifyLoginCode(_: FormState, fd: FormData): Promise<FormS
   if (!e.success) return { error: "Enter your email again." };
   if (!/^\d{6}$/.test(code)) return { error: "Enter the 6-digit code from the email." };
   const user = await db.user.findUnique({ where: { email: e.data } });
+  return checkCode(user, code);
+}
+
+// ───────────── Mobile number sign-in code (OTP) ─────────────
+
+/** The account for a 10-digit mobile number (phone numbers are stored as typed, so compare normalised). */
+async function userByMobile(mobile: string) {
+  const candidates = await db.user.findMany({ where: { phone: { contains: mobile.slice(-4) } }, orderBy: { createdAt: "asc" }, take: 50 });
+  return candidates.find((u) => normalizeMobile(u.phone) === mobile) ?? null;
+}
+
+export async function requestPhoneCode(_: FormState, fd: FormData): Promise<FormState> {
+  const mobile = normalizeMobile(String(fd.get("mobile") ?? ""));
+  if (!mobile) return { error: "Enter your 10-digit mobile number." };
+  const ip = await clientIp();
+  if (!rateLimit(`otp-send:m:${mobile}`, 3, 10 * 60_000).ok || !rateLimit(`otp-send-ip:${ip}`, 10, 10 * 60_000).ok) {
+    return { error: "Too many codes requested. Wait a few minutes and try again." };
+  }
+  const user = await userByMobile(mobile);
+  let hint = "";
+  if (user && (await firstOrg(user.id))) {
+    const code = newCode();
+    await db.loginCode.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: new Date() } });
+    await db.loginCode.create({ data: { userId: user.id, codeHash: sha256(`${user.id}:${code}`), expiresAt: new Date(Date.now() + CODE_TTL_MIN * 60_000) } });
+    const text = `${code} is your oneSEVEN Payments sign-in code. It expires in ${CODE_TTL_MIN} minutes. Don't share it with anyone.`;
+    try {
+      const bySms = await sendSms(mobile, text);
+      // Until an SMS provider is connected, the code also goes to the account's email.
+      if (!bySms) await sendMail(user.email, `${code} is your oneSEVEN sign-in code`, `Hello ${user.name.split(" ")[0]},\n\n${text}\n\noneSEVEN Technologies`);
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : "We couldn't send the code. Try again." };
+    }
+    // Demo site only: the seeded demo accounts have no real phone or inbox, so show their code.
+    if (demoMode() && user.email.endsWith("@oneseven.local")) hint = ` Demo account code: ${code}`;
+  }
+  return { ok: Date.now(), info: `If this number is registered, we've sent a 6-digit code by SMS${process.env.SMS_WEBHOOK_URL ? "" : " (and to the account's email)"}.${hint}` };
+}
+
+export async function verifyPhoneCode(_: FormState, fd: FormData): Promise<FormState> {
+  const mobile = normalizeMobile(String(fd.get("mobile") ?? ""));
+  const code = String(fd.get("code") ?? "").replace(/\s/g, "");
+  if (!mobile) return { error: "Enter your mobile number again." };
+  if (!/^\d{6}$/.test(code)) return { error: "Enter the 6-digit code." };
+  if (!rateLimit(`otp-verify-ip:${await clientIp()}`, 30, 10 * 60_000).ok) return { error: "Too many attempts. Wait a few minutes." };
+  const user = await userByMobile(mobile);
+  return checkCode(user, code);
+}
+
+/** Shared by email and mobile code sign-in. */
+async function checkCode(user: { id: string } | null, code: string): Promise<FormState> {
   const rec = user
     ? await db.loginCode.findFirst({ where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" } })
     : null;

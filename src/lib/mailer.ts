@@ -27,3 +27,26 @@ export async function sendMail(to: string, subject: string, text: string) {
 
 /** Don't keep live links or codes in the log once real email delivery is on. */
 const redact = (t: string) => t.replace(/https?:\/\/\S+\/(invite|reset-password)\/\S+/g, "[link removed]").replace(/\b\d{6}\b/g, "[code]");
+
+/**
+ * Sends a text message when SMS_WEBHOOK_URL is set: we POST {"to": "+91…", "text": "…"} to it, so any SMS
+ * provider (MSG91, Twilio, Gupshup…) can be connected with a small relay. Returns false when SMS isn't set up;
+ * the message is then only recorded in the outbox.
+ */
+export async function sendSms(mobile10: string, text: string): Promise<boolean> {
+  const to = `+91${mobile10}`;
+  const url = process.env.SMS_WEBHOOK_URL;
+  if (!url) {
+    await db.outboundEmail.create({ data: { to: `sms:${to}`, subject: "SMS", text, status: "logged" } });
+    console.log(`[sms] to=${to}\n${text}\n`);
+    return false;
+  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(process.env.SMS_WEBHOOK_TOKEN ? { authorization: `Bearer ${process.env.SMS_WEBHOOK_TOKEN}` } : {}) },
+    body: JSON.stringify({ to, text }),
+  }).catch(() => null);
+  await db.outboundEmail.create({ data: { to: `sms:${to}`, subject: "SMS", text: redact(text), status: res?.ok ? "sent" : "failed", error: res?.ok ? null : `HTTP ${res?.status ?? "error"}` } });
+  if (!res?.ok) throw new Error("We couldn't send the SMS. Please try again in a minute.");
+  return true;
+}

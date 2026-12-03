@@ -20,6 +20,8 @@ services:
           property: connectionString
       - key: SEED_DEMO          # loads the demo organisation once, on first start
         value: "1"
+      - key: DEMO_MODE          # simulated checkout for the demo site; remove for a real business
+        value: "1"
       - key: NEXT_TELEMETRY_DISABLED
         value: "1"
       - key: SMTP_URL           # fill in later in the Render dashboard to send real email

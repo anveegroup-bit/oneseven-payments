@@ -14,9 +14,10 @@
   --color-muted: #9aa7bc;  /* secondary text */
   --color-muted-2: #7f8ca3;/* captions, placeholders */
   --color-link: #82a8ff;   /* links, eyebrows */
-  --color-blue: #0348ea;   /* primary buttons */
-  --color-blue-dk: #0236b0;
-  --color-focus: #4c7dff;  /* focus rings, accents, charts */
+  --color-blue: #13896b;   /* primary buttons: Payments green, as in the app video */
+  --color-blue-dk: #0e6f57;
+  --color-focus: #34c08f;  /* focus rings, accents, charts */
+  --color-pay: #1fa37e;    /* Payments accent */
   --color-ok: #4fd1a5;
   --color-bad: #ff9a8a;
 
@@ -41,7 +42,7 @@ body {
 }
 h1, h2, h3, h4 { font-weight: 300; }
 strong, b { font-weight: 400; }
-::selection { background: rgb(76 125 255 / 0.35); }
+::selection { background: rgb(52 192 143 / 0.35); }
 
 /* oneSEVEN wordmark in text, as on the website: lighter, larger "one" */
 .os { white-space: nowrap; font-weight: 400; text-transform: none; letter-spacing: 0; }
@@ -92,4 +93,28 @@ strong, b { font-weight: 400; }
   body { background: #fff !important; }
   .no-print, #sidebar, [data-sidebar] { display: none !important; }
   main { padding: 0 !important; }
+}
+
+/* Status chips (Paid / Pending / Scheduled …) */
+@utility chip {
+  @apply inline-flex items-center rounded-full border px-2.5 py-0.5 text-[13px] whitespace-nowrap;
+}
+@utility chip-ok {
+  @apply chip border-ok/35 bg-ok/12 text-ok;
+}
+@utility chip-wait {
+  @apply chip border-amber-300/35 bg-amber-400/10 text-amber-200;
+}
+@utility chip-muted {
+  @apply chip border-line-2 bg-soft text-muted;
+}
+@utility chip-bad {
+  @apply chip border-bad/35 bg-bad/10 text-bad;
+}
+/* Big tap targets used on the mobile screens */
+@utility tile {
+  @apply flex min-h-[92px] flex-col items-start justify-between gap-2 rounded-[14px] border border-line bg-card p-4 text-ink transition hover:border-pay/60 hover:bg-soft;
+}
+@utility choice {
+  @apply flex w-full cursor-pointer items-center gap-3 rounded-[12px] border border-line-2 bg-bg p-4 text-left transition hover:border-pay/60 has-[:checked]:border-pay has-[:checked]:bg-pay/10;
 }

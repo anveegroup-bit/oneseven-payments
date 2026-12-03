@@ -11,6 +11,7 @@ export const PAYMENT_METHODS = [
   { key: "CASH", label: "Cash" },
   { key: "CHEQUE", label: "Cheque" },
   { key: "CARD", label: "Card" },
+  { key: "NETBANKING", label: "Net banking" },
   { key: "OTHER", label: "Other" },
 ] as const;
 export const methodLabel = (m: string) => PAYMENT_METHODS.find((x) => x.key === m)?.label ?? m;

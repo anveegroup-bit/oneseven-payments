@@ -29,7 +29,8 @@ export default function LoginPage() {
       <div className="my-5 flex items-center gap-3 text-sm text-muted-2" aria-hidden="true">
         <span className="h-px flex-1 bg-line" />or<span className="h-px flex-1 bg-line" />
       </div>
-      <Link href="/login/code" className="btn-secondary w-full">Email me a sign-in code</Link>
+      <Link href="/login/mobile" className="btn-secondary w-full">Log in with mobile number</Link>
+      <Link href="/login/code" className="link mt-3 block text-center text-sm">Email me a sign-in code</Link>
       <p className="mt-6 text-muted">
         New to oneSEVEN? <Link className="link" href="/signup">Create an account</Link>
       </p>
