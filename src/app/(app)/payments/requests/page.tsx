@@ -1,73 +1,64 @@
+import Link from "next/link";
 import { canManage, requireSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { appUrl } from "@/lib/app-url";
-import { date, inr } from "@/lib/format";
-import { InfoForm } from "@/components/info-form";
-import { CopyLink } from "@/components/client-buttons";
-import { Empty, OS, PageHeader } from "@/components/ui";
-import { cancelRequest, createRequest, markRequestPaid } from "../actions";
-import { PAYMENT_METHODS } from "@/lib/billing";
+import { inr } from "@/lib/format";
+import { RequestRow } from "@/components/request-row";
+import { AutoRefresh } from "@/components/auto-refresh";
+import { Empty } from "@/components/ui";
 
-export const metadata = { title: "Payment requests · Payments" };
+export const metadata = { title: "Live payments · Payments" };
 
-const LABEL = { OPEN: "Open", PAID: "Paid", CANCELLED: "Cancelled" } as const;
+const FILTERS = [
+  { key: "all", label: "All" },
+  { key: "pending", label: "Pending" },
+  { key: "paid", label: "Paid" },
+  { key: "cancelled", label: "Cancelled" },
+] as const;
+const STATUS = { pending: "OPEN", paid: "PAID", cancelled: "CANCELLED" } as const;
 
-export default async function Requests() {
+export default async function LivePayments({ searchParams }: { searchParams: Promise<{ f?: string }> }) {
   const s = await requireSession({ app: "payments" });
-  const manage = canManage(s.role);
-  const today = new Date().toISOString().slice(0, 10);
-  const [requests, base] = await Promise.all([
-    db.paymentRequest.findMany({ where: { organizationId: s.org.id }, orderBy: { createdAt: "desc" }, take: 100 }),
+  const org = s.org.id;
+  const q = (await searchParams).f;
+  const f = FILTERS.find((x) => x.key === q)?.key ?? "all";
+  const today = new Date(new Date().setHours(0, 0, 0, 0));
+  const [received, pending, requests, profile, base] = await Promise.all([
+    db.payment.aggregate({ where: { organizationId: org, status: "CONFIRMED", paidOn: { gte: today } }, _sum: { amount: true } }),
+    db.paymentRequest.aggregate({ where: { organizationId: org, status: "OPEN" }, _count: true, _sum: { amount: true } }),
+    db.paymentRequest.findMany({ where: { organizationId: org, ...(f !== "all" ? { status: STATUS[f] } : {}) }, orderBy: { createdAt: "desc" }, take: 100 }),
+    db.billingProfile.findUnique({ where: { organizationId: org } }),
     appUrl(),
   ]);
+  const biz = profile?.legalName ?? s.org.name;
+  const manage = canManage(s.role);
   return (
-    <>
-      <PageHeader eyebrow={<><OS /> Payments</>} title="Payment requests" subtitle="Ask for a payment without an invoice, e.g. an advance, a deposit or a fee." />
-      <div className={`grid grid-cols-1 gap-6 ${manage ? "lg:grid-cols-[1fr_360px]" : ""}`}>
-        {requests.length ? (
-          <ul className="min-w-0 space-y-3">
-            {requests.map((r) => (
-              <li key={r.id} className="card space-y-3 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[17px] text-ink">{r.payerName} · {inr(r.amount)}</p>
-                    <p className="text-sm text-muted-2">{r.purpose} · {date(r.createdAt)} · {LABEL[r.status]}</p>
-                  </div>
-                  {manage && r.status === "OPEN" && (
-                    <form action={cancelRequest}><input type="hidden" name="id" value={r.id} /><button className="cursor-pointer text-sm text-bad hover:underline">Cancel</button></form>
-                  )}
-                </div>
-                {r.status === "OPEN" && <CopyLink url={`${base}/pay/r/${r.token}`} />}
-                {manage && r.status === "OPEN" && (
-                  <details>
-                    <summary className="link cursor-pointer text-sm">Record payment received</summary>
-                    <InfoForm action={markRequestPaid} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <input type="hidden" name="requestId" value={r.id} />
-                      <div><label className="label" htmlFor={`m-${r.id}`}>Method</label>
-                        <select className="input" id={`m-${r.id}`} name="method" defaultValue="CASH">{PAYMENT_METHODS.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select></div>
-                      <div><label className="label" htmlFor={`ref-${r.id}`}>UTR / reference</label><input className="input" id={`ref-${r.id}`} name="reference" /></div>
-                      <div><label className="label" htmlFor={`d-${r.id}`}>Date</label><input className="input" id={`d-${r.id}`} name="paidOn" type="date" defaultValue={today} max={today} required /></div>
-                      <button className="btn-primary sm:col-span-3">Mark as paid</button>
-                    </InfoForm>
-                  </details>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : <Empty title="No payment requests yet." />}
-        {manage && (
-          <section className="card self-start p-[22px]" aria-labelledby="add-h">
-            <h2 id="add-h" className="mb-4 text-xl">New request</h2>
-            <InfoForm action={createRequest} className="space-y-3">
-              <div><label className="label" htmlFor="payerName">Who is paying *</label><input className="input" id="payerName" name="payerName" required /></div>
-              <div><label className="label" htmlFor="payerEmail">Their email (we&apos;ll send the link)</label><input className="input" id="payerEmail" name="payerEmail" type="email" /></div>
-              <div><label className="label" htmlFor="amount">Amount (₹) *</label><input className="input" id="amount" name="amount" type="number" step="0.01" min="1" required /></div>
-              <div><label className="label" htmlFor="purpose">What it&apos;s for *</label><input className="input" id="purpose" name="purpose" maxLength={80} required placeholder="e.g. Advance for March order" /></div>
-              <button className="btn-primary w-full">Create request</button>
-            </InfoForm>
-          </section>
-        )}
+    <div className="mx-auto max-w-[880px]">
+      <AutoRefresh />
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-[clamp(26px,3vw,34px)] leading-tight">Payments</h1>
+          <p className="flex items-center gap-2 text-muted"><span className="relative flex h-2.5 w-2.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-ok opacity-60" /><span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-ok" /></span>Live</p>
+        </div>
+        {manage && <Link href="/payments/new" className="btn-primary">Request payment</Link>}
       </div>
-    </>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="card p-4"><p className="text-sm text-muted">Received today</p><p className="mt-1 text-[28px] leading-none font-light text-ok">{inr(received._sum.amount ?? 0)}</p></div>
+        <div className="card p-4"><p className="text-sm text-muted">Pending</p><p className="mt-1 text-[28px] leading-none font-light">{pending._count}</p><p className="mt-1 text-sm text-muted-2">{inr(pending._sum.amount ?? 0)}</p></div>
+      </div>
+      <nav aria-label="Filter" className="mt-5 flex gap-2 overflow-x-auto">
+        {FILTERS.map((x) => (
+          <Link key={x.key} href={x.key === "all" ? "/payments/requests" : `/payments/requests?f=${x.key}`} aria-current={f === x.key ? "page" : undefined}
+            className={`rounded-full border px-4 py-1.5 text-sm whitespace-nowrap ${f === x.key ? "border-focus bg-blue/25 text-ink" : "border-line text-muted hover:text-ink"}`}>{x.label}</Link>
+        ))}
+      </nav>
+      {requests.length ? (
+        <ul className="card mt-4 divide-y divide-line px-4">
+          {requests.map((r) => (
+            <RequestRow key={r.id} r={r} remind={manage ? { text: `Hi ${r.payerName.split(/\s+/)[0]}, a reminder that ${inr(r.amount)} for ${r.purpose} is due to ${biz}. Pay here: ${base}/p/${r.code ?? ""}` } : undefined} />
+          ))}
+        </ul>
+      ) : <div className="mt-4"><Empty title={f === "all" ? "No payment requests yet." : "Nothing here."} /></div>}
+    </div>
   );
 }

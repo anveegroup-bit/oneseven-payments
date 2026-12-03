@@ -36,6 +36,7 @@ model Organization {
   billingProfile  BillingProfile?
   payments        Payment[]
   paymentRequests PaymentRequest[]
+  mandates        Mandate[]
 }
 
 model User {
@@ -216,6 +217,7 @@ enum PaymentMethod {
   CASH
   CHEQUE
   CARD
+  NETBANKING
   OTHER
 }
 
@@ -235,6 +237,7 @@ model Payment {
   paidOn              DateTime
   status              PaymentStatus   @default(CONFIRMED)
   submittedByCustomer Boolean         @default(false)
+  demo                Boolean         @default(false) // simulated checkout, no money moved
   payerName           String?
   note                String?
   recordedById        String?
@@ -244,6 +247,12 @@ model Payment {
   request             PaymentRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, status, paidOn])
+}
+
+/// How the business wants to be paid: a shareable link, or a QR shown at the counter.
+enum RequestMode {
+  LINK
+  QR
 }
 
 enum RequestStatus {
@@ -257,14 +266,77 @@ model PaymentRequest {
   organizationId String
   payerName      String
   payerEmail     String?
+  payerPhone     String? // 10-digit Indian mobile, for WhatsApp / SMS sharing
   amount         Decimal       @db.Decimal(14, 2)
   purpose        String
   token          String        @unique
+  code           String?       @unique // short link: /p/{code}
+  mode           RequestMode   @default(LINK)
   status         RequestStatus @default(OPEN)
+  remindedAt     DateTime?
+  reminders      Int           @default(0)
   createdById    String?
   createdAt      DateTime      @default(now())
   organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   payments       Payment[]
 
   @@index([organizationId, status])
+}
+
+// ─────────────────────────── UPI AutoPay ─────────────────────────
+
+enum MandateFrequency {
+  WEEKLY
+  MONTHLY
+}
+
+enum MandateStatus {
+  REQUESTED // link shared, customer hasn't approved yet
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+/// A recurring UPI AutoPay mandate: the customer approves once, instalments are debited on schedule.
+model Mandate {
+  id             String           @id @default(cuid())
+  organizationId String
+  customerName   String
+  customerPhone  String
+  amount         Decimal          @db.Decimal(14, 2) // per instalment
+  frequency      MandateFrequency @default(MONTHLY)
+  instalments    Int
+  firstDebit     DateTime
+  purpose        String?
+  code           String           @unique // short link: /p/a/{code}
+  status         MandateStatus    @default(REQUESTED)
+  upiApp         String?
+  approvedAt     DateTime?
+  demo           Boolean          @default(false)
+  createdById    String?
+  createdAt      DateTime         @default(now())
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  debits         MandateDebit[]
+
+  @@index([organizationId, status])
+}
+
+enum DebitStatus {
+  SCHEDULED
+  COLLECTED
+  FAILED
+}
+
+model MandateDebit {
+  id          String      @id @default(cuid())
+  mandateId   String
+  seq         Int
+  dueOn       DateTime
+  amount      Decimal     @db.Decimal(14, 2)
+  status      DebitStatus @default(SCHEDULED)
+  collectedAt DateTime?
+  reference   String?
+  mandate     Mandate     @relation(fields: [mandateId], references: [id], onDelete: Cascade)
+
+  @@unique([mandateId, seq])
 }

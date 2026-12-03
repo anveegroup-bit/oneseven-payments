@@ -32,12 +32,12 @@ async function signIn(page, email, pw) {
   ok(!!inviteLink, 'invitation email contains a link');
   const agent = await (await browser.newContext()).newPage();
   await agent.goto(inviteLink);
-  ok(await agent.getByRole('heading', { name: /Join Demo Finserv/ }).isVisible(), 'invite page names the organisation');
+  ok(await agent.getByRole('heading', { name: /Join Sharma Traders/ }).isVisible(), 'invite page names the organisation');
   ok((await agent.inputValue('#name')) === 'Neha Agent', 'invite page pre-fills the name');
   await agent.fill('#password', 'agentpass1');
-  await agent.click('button:has-text("Join Demo Finserv")');
+  await agent.click('button:has-text("Join Sharma Traders")');
   await agent.waitForURL('**/payments?notice=welcome');
-  ok(await agent.getByText('Welcome to Demo Finserv (Pune)!').isVisible(), 'new member joins and is signed in');
+  ok(await agent.getByText('Welcome to Sharma Traders!').isVisible(), 'new member joins and is signed in');
   await agent.goto(inviteLink);
   ok(await agent.getByRole('heading', { name: 'Invitation expired' }).isVisible(), 'invite link only works once');
   await agent.goto(B + '/settings/team');
